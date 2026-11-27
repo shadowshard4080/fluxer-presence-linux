@@ -390,6 +390,7 @@ class Fluxer:
         self.token = token
         self.dry_run = dry_run
         self.blocked_until = 0.0  # rate-limit cool-down
+        self.fail_backoff = 0.0   # grows on repeated non-429 failures
 
     def _request(self, method, body=None):
         req = urllib.request.Request(
@@ -405,6 +406,7 @@ class Fluxer:
         try:
             with urllib.request.urlopen(req, timeout=15) as r:
                 raw = r.read()
+                self.fail_backoff = 0.0
                 return json.loads(raw) if raw else {}
         except urllib.error.HTTPError as e:
             if e.code == 429:
@@ -421,7 +423,16 @@ class Fluxer:
                 if e.code == 401:
                     sys.exit(1)
             else:
-                log(f"HTTP {e.code} from Fluxer")
+                try:
+                    detail = e.read().decode(errors="replace")[:300]
+                except Exception:
+                    detail = ""
+                sent = json.dumps(body, ensure_ascii=False)[:200] if body is not None else ""
+                log(f"HTTP {e.code} from Fluxer on {method}: {detail} | sent: {sent}")
+            # don't hammer the API with a request it already rejected
+            self.fail_backoff = min(600.0, max(30.0, self.fail_backoff * 2))
+            self.blocked_until = max(self.blocked_until, time.time() + self.fail_backoff)
+            log(f"pausing updates for {self.fail_backoff:.0f}s")
             return None
         except (urllib.error.URLError, TimeoutError, OSError) as e:
             log(f"network error: {e}")
