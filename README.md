@@ -77,6 +77,22 @@ The script edits your own account settings, so you will need your user token. Yo
 
 > **IMPORTANT: Treat your token like your password.** Anyone who has it can control your Fluxer account. Never share it, post it in screenshots, or send it to ANYONE.
 
+## Updating
+
+Your `config.json` (and your token) is never touched by an update.
+
+**Linux, installed with `git clone`:**
+
+```sh
+cd fluxer-presence-linux
+git pull
+systemctl --user restart fluxer-presence
+```
+
+**Downloaded as a ZIP (Windows or Linux):** download the latest `fluxer_presence.py` from this repo and replace the old one in the same folder. Keep your `config.json`. Then restart the script: on Linux, `systemctl --user restart fluxer-presence`; on Windows, end `pythonw.exe` in Task Manager (or close the console window) and start it again.
+
+You don't need to re-run `install.sh` to update.
+
 ## Game rich presence (built into games)
 
 Most games and many apps already send their Discord Rich Presence to a local pipe, `\\.\pipe\discord-ipc-0` to `-9` (on Linux, the socket `$XDG_RUNTIME_DIR/discord-ipc-0`). This script opens that pipe and speaks the same protocol (handshake, `SET_ACTIVITY`, ping), so the game thinks it is talking to Discord. A game's `details`, `state`, activity type and start time become your Fluxer status:
