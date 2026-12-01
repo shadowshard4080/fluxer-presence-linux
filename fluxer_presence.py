@@ -55,6 +55,7 @@ from pathlib import Path
 API_URL = "https://api.fluxer.app/v1/users/@me/settings"
 CONFIG_PATH = Path(__file__).with_name("config.json")
 MAX_STATUS_LEN = 128
+SWITCH_GAP = 5.0  # min seconds between API calls when the activity itself changes
 
 DEFAULT_CONFIG = {
     "token": "",
@@ -693,7 +694,7 @@ def build_status(exe, app, start, title, cfg):
     t = clean_title(title, name) if title else ""
     if t:
         text = f"{app.get('verb', 'Using')} {name} — {t} · {fmt_elapsed(time.time() - start)}"
-    return finalize(text, app.get("emoji"), cfg)
+    return finalize(text, app.get("emoji"), cfg), (exe, t)
 
 
 def finalize(text, emoji, cfg):
@@ -733,7 +734,7 @@ def build_rpc_status(entry, win, cfg):
     if detail:
         text += f" — {detail}"
     text += f" · {fmt_elapsed(time.time() - start)}"
-    return finalize(text, app.get("emoji") or RPC_EMOJI.get(atype, "🎮"), cfg)
+    return finalize(text, app.get("emoji") or RPC_EMOJI.get(atype, "🎮"), cfg), ("rpc", name, verb, detail)
 
 
 def usable_original(status):
@@ -800,7 +801,7 @@ def main():
                 f"Close Discord for games to reach this script (listening on discord-ipc-{idx}).")
 
     log("running - Ctrl+C to quit" + (" (dry run)" if dry_run else ""))
-    last_key, last_push = None, 0.0
+    last_key, last_activity, last_push = None, None, 0.0
     poll = max(0.5, float(cfg["poll_seconds"]))
     min_gap = max(5.0, float(cfg["min_update_seconds"]))
     heartbeat = max(60.0, float(cfg["status_ttl_minutes"]) * 30)  # refresh before expiry
@@ -809,29 +810,31 @@ def main():
         try:
             idle_limit = float(cfg["idle_minutes"]) * 60
             idle = idle_limit > 0 and win.idle_seconds() >= idle_limit
-            status = None
+            status, activity = None, None
             if not idle:
                 entry = rpc_state.current()
                 if entry:
-                    status = build_rpc_status(entry, win, cfg)
+                    status, activity = build_rpc_status(entry, win, cfg)
                 else:
                     pick = pick_app(win, cfg)
                     if pick:
-                        status = build_status(*pick, cfg)
+                        status, activity = build_status(*pick, cfg)
             now = time.time()
 
             if status is None:
-                if state["showing"] and now - last_push >= 5 and fx.set_custom_status(original):
+                if state["showing"] and now - last_push >= SWITCH_GAP and fx.set_custom_status(original):
                     state.update(showing=False)
-                    last_key, last_push = None, now
+                    last_key, last_activity, last_push = None, None, now
                     log("no activity - status restored")
             else:
                 key = status["text"]
+                # a different app/game goes out right away; a timer tick waits for min_gap
+                switched = activity != last_activity and now - last_push >= SWITCH_GAP
                 due = key != last_key and now - last_push >= min_gap
                 stale = now - last_push >= heartbeat
-                if (due or stale) and fx.set_custom_status(status):
+                if (switched or due or stale) and fx.set_custom_status(status):
                     state.update(showing=True)
-                    last_key, last_push = key, now
+                    last_key, last_activity, last_push = key, activity, now
                     log(f"status -> {key}")
         except SystemExit:
             raise
